@@ -1,4 +1,5 @@
 # Logs
+/crawler
 logs
 *.log
 npm-debug.log*
