@@ -2,6 +2,7 @@
 
 Investigated on 2026-12-11. These observations are a bounded sample, not a
 guarantee of future retailer behavior or comprehensive catalog coverage.
+Current delivery/verification state is recorded in [HANDOFF.md](HANDOFF.md).
 
 ## Verified sources
 
@@ -89,6 +90,28 @@ a warning. Requests were sequential with at least two seconds between starts.
 - Policy is refreshed before each run, request budgets include explicit retries
   and redirects, and denials/throttling end the run. Checked DNS addresses are
   dialed directly while retaining hostname TLS verification; proxies are disabled.
+
+## Corrections verified during independent review
+
+Review reproduced four defects in the PR #1 baseline: ancestor search could
+borrow a recommendation reference price; optional-reference ambiguity suppressed
+known selling-price conflicts; Retry-After was ignored after retries were disabled
+or exhausted and on redirects; CR-only robots records became an unmatched group
+and allowed prohibited paths. These are controlled synthetic reproductions, not
+claims that GearVN served those malformed/changed pages or cooldown responses.
+
+Regression tests were run against original production files at `a080f2c` through
+a read-only Go overlay and failed as expected; all four groups pass with the
+review fixes. The region attribute above was recovered from both previously
+saved public HTML responses, not invented for the test fixtures. No additional
+live retailer requests were made for this review/follow-up. Cooldown tests use
+Go's virtual clock and cover delta-seconds, HTTP dates, disabled/exhausted retries,
+redirects, cancellation and a cooldown beyond the remaining run budget. Robots
+tests cover CR/LF/CRLF/mixed records, valid group merging and malformed tokens.
+
+The code preserves current successfully fetched responses before deferring later
+requests. An impossible cooldown ends the run immediately with a timeout outcome
+and retry timestamp; it is not a claim that the network request timed out.
 
 ## Assumptions and unresolved risks
 

@@ -11,6 +11,19 @@ data to JSON Lines; it does not store history or discover the catalog.
 - `golang.org/x/net/html` is the only external package used. Dependencies and
   checksums are pinned in `go.mod` and `go.sum`.
 
+## Local setup
+
+From the repository root:
+
+```sh
+go mod download
+go build ./cmd/crawler
+./crawler -help
+```
+
+No database, frontend, environment file, or credentials are required for this
+phase. Live requests require direct network access and explicit opt-in below.
+
 ## Run
 
 Network requests require an explicit `-live` flag:
@@ -66,8 +79,8 @@ These are project safeguards, not GearVN-published quotas. A fresh robots policy
 is required for each run. CR, LF, and CRLF records and validated user-agent
 tokens prevent malformed grouping from becoming allow-all. Its applicable
 groups, allow/disallow rules, wildcard paths, and crawl-delay are checked.
-Missing, denied, malformed, or unsupported
-policy responses stop the run. This is a small robots parser for the observed
+Missing, denied, malformed, or unsupported policy responses stop the run.
+This is a small robots parser for the observed
 policy, not a general crawler framework. Review access terms before broader use.
 
 The client uses an identifiable User-Agent, verifies TLS, disables environment
@@ -110,7 +123,9 @@ setup-go actions are pinned to verified v6 commits; Go comes from `go.mod`.
 The workflow has read-only permissions, dependency caching, superseded-run
 cancellation, and a ten-minute timeout. It performs no live crawling or deployment.
 
-See [the GearVN investigation](docs/gearvn-investigation.md) for verified
-findings, source precedence, and remaining limitations. Catalog discovery,
+Start a coding session with [the handoff](docs/HANDOFF.md), then read
+[project context](docs/PROJECT_CONTEXT.md) and [the roadmap](docs/ROADMAP.md).
+See [the GearVN investigation](docs/gearvn-investigation.md) for source provenance
+and remaining limitations. Catalog discovery,
 concurrent workers, persistence, authentication, scheduling, alerts, API, and
 frontend work are outside Phase 1.
