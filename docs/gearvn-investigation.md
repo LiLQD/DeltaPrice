@@ -76,9 +76,13 @@ a warning. Requests were sequential with at least two seconds between starts.
   structured reference prices separately with provenance and conflict warnings.
 - The two observed price layouts differ: a monitor price paragraph with VAT
   label and a laptop price div without it. Both use direct spans with the
-  primary 22px price class. Scope this narrow HTML fallback to the nearest
-  ancestor containing the unique product heading and visible SKU; ambiguity or
-  markup drift leaves displayed reference price unknown. Structured reference
+  primary 22px price class. Scope this narrow HTML fallback to the unique
+  verified `data-product-summary-region="true"` boundary containing the matching
+  unique heading and standalone SKU. This attribute was verified in both saved
+  public HTML responses and is retained in the minimized fixtures. Nested content
+  slots, sections, product links, hidden content, and other product regions are
+  excluded. Missing or ambiguous reference markup leaves only reference data
+  unknown; visible selling prices are validated independently. Structured reference
   is never silently substituted for the displayed reference.
 - Missing or unfamiliar availability stays unknown. Only explicit InStock and
   OutOfStock map to known stock. A failure emits no observation.
@@ -104,4 +108,5 @@ a warning. Requests were sequential with at least two seconds between starts.
   need later bounded discovery work. Discovery is not implemented here.
 - No history, last-valid-state persistence, or cross-retailer matching exists.
   The CLI emits only evidence from the current successful request.
-- No scheduled crawler or GitHub Actions workflow is introduced in Phase 1.
+- No scheduled crawler is introduced in Phase 1. The approved review follow-up
+  adds an offline verification workflow; it never fetches retailer data or deploys.
