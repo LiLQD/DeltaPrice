@@ -11,6 +11,19 @@ data to JSON Lines; it does not store history or discover the catalog.
 - `golang.org/x/net/html` is the only external package used. Dependencies and
   checksums are pinned in `go.mod` and `go.sum`.
 
+## Local setup
+
+From the repository root:
+
+```sh
+go mod download
+go build ./cmd/crawler
+./crawler -help
+```
+
+No database, frontend, environment file, or credentials are required for this
+phase. Live requests require direct network access and explicit opt-in below.
+
 ## Run
 
 Network requests require an explicit `-live` flag:
@@ -29,6 +42,10 @@ Place flags before URLs. `go run ./cmd/crawler -help` lists available flags.
 
 Each stdout line contains the submitted URL, attempt time, and either an
 `observation` or a `failure`. Prices are integer VND with source provenance.
+Visible prices must belong to a verified primary product summary region;
+recommendation, content-slot, and accessory regions cannot supply them. Unknown
+layouts leave the displayed reference price unknown with a warning. Visible
+selling-price conflicts fail extraction even if reference markup is malformed.
 The visible reference price and JSON-LD reference price remain separate;
 disagreements produce a warning. Missing reference prices are `null`. Stock
 is `in_stock`, `out_of_stock`, or `unknown`; stock refers only to the default
@@ -59,9 +76,11 @@ or configuration errors. Invalid URLs fail before network access and exit 1.
 | `-retries` | 1 maximum |
 
 These are project safeguards, not GearVN-published quotas. A fresh robots policy
-is required for each run. Its applicable groups, allow/disallow rules, wildcard
-paths, and crawl-delay are checked. Missing, denied, malformed, or unsupported
-policy responses stop the run. This is a small robots parser for the observed
+is required for each run. CR, LF, and CRLF records and validated user-agent
+tokens prevent malformed grouping from becoming allow-all. Its applicable
+groups, allow/disallow rules, wildcard paths, and crawl-delay are checked.
+Missing, denied, malformed, or unsupported policy responses stop the run.
+This is a small robots parser for the observed
 policy, not a general crawler framework. Review access terms before broader use.
 
 The client uses an identifiable User-Agent, verifies TLS, disables environment
@@ -72,7 +91,11 @@ responses are rejected. No API paths, login, CAPTCHA solving, or block evasion
 are supported.
 
 Network failures and HTTP 500/502/503/504 may receive one explicit retry with
-backoff and jitter. `Retry-After` is respected on retryable responses. HTTP 429
+backoff and jitter. `Retry-After` applies across subsequent products and redirects,
+including exhausted or disabled retries. Delta-seconds and HTTP-date values are
+supported. A cooldown that cannot fit the remaining deadline defers the run
+immediately as a `timeout` failure with a `retry_after` timestamp. Successful
+responses already received are retained before deferring further requests. HTTP 429
 ends the run and reports the earliest retry time when supplied; no further
 request is sent. Denial, recognized challenge pages, policy rejection, timeout,
 cancellation, and exhausted request budget also stop the run. Other listing
@@ -83,8 +106,8 @@ waits are cancellable using SIGINT/SIGTERM. Full responses are not retained.
 
 ```sh
 go vet ./...
-go test ./...
-go test -race ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
 go build ./cmd/crawler
 ```
 
@@ -94,7 +117,15 @@ no live retailer, database, credentials, or notifications. The command above
 under Run is the opt-in live smoke test; it uses three requests in the normal
 case (robots plus two products). Do not run it as an ordinary automated test.
 
-See [the GearVN investigation](docs/gearvn-investigation.md) for verified
-findings, source precedence, and remaining limitations. Catalog discovery,
+GitHub Actions runs the same offline verification on pull requests targeting
+`main` and pushes to `main`, including formatting checks. Official checkout and
+setup-go actions are pinned to verified v6 commits; Go comes from `go.mod`.
+The workflow has read-only permissions, dependency caching, superseded-run
+cancellation, and a ten-minute timeout. It performs no live crawling or deployment.
+
+Start a coding session with [the handoff](docs/HANDOFF.md), then read
+[project context](docs/PROJECT_CONTEXT.md) and [the roadmap](docs/ROADMAP.md).
+See [the GearVN investigation](docs/gearvn-investigation.md) for source provenance
+and remaining limitations. Catalog discovery,
 concurrent workers, persistence, authentication, scheduling, alerts, API, and
 frontend work are outside Phase 1.

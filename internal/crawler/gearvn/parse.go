@@ -258,11 +258,14 @@ func Parse(r io.Reader, pageURL string, observedAt time.Time) (*product.Observat
 			result.StructuredReferencePrice = &product.Price{VND: v, Source: "jsonld:Product.offers.priceSpecification.StrikethroughPrice"}
 		}
 	}
-	ref, visible, ok := visiblePrices(doc, p.Name, p.SKU)
-	if ok && visible != price {
+	ref, visible, err := visiblePrices(doc, p.Name, p.SKU)
+	if err != nil {
+		return nil, err
+	}
+	if visible != nil && *visible != price {
 		return nil, fmt.Errorf("visible selling price conflicts with JSON-LD")
 	}
-	if ok && ref != nil {
+	if ref != nil {
 		result.ReferencePrice = &product.Price{VND: *ref, Source: "html:primary_product_price.line-through"}
 	} else {
 		result.Warnings = append(result.Warnings, "displayed_reference_price_unavailable")
@@ -325,70 +328,128 @@ func visibleText(n *html.Node) string {
 	return b.String()
 }
 
-// Both observed price layouts have direct span children with the primary
-// 22px selling-price class. Scope to the nearest ancestor of the product heading that
-// also contains its SKU; unrelated accessory and recommendation prices are ignored.
-func visiblePrices(doc *html.Node, name, sku string) (*int64, int64, bool) {
-	var headings []*html.Node
+// primaryRegion requires the observed semantic boundary as well as the product
+// heading and standalone SKU. It never expands the search to body/html.
+func primaryRegion(doc *html.Node, name, sku string) *html.Node {
+	var regions []*html.Node
 	walk(doc, func(n *html.Node) {
-		if n.Type == html.ElementNode && n.Data == "h1" && normalized(visibleText(n)) == normalized(name) {
-			headings = append(headings, n)
+		if n.Type != html.ElementNode || attr(n, "data-product-summary-region") != "true" || hiddenAncestor(n) {
+			return
 		}
-	})
-	if len(headings) != 1 {
-		return nil, 0, false
-	}
-	for scope := headings[0].Parent; scope != nil; scope = scope.Parent {
-		if !strings.Contains(visibleText(scope), sku) {
-			continue
-		}
-		var paragraphs []*html.Node
-		walk(scope, func(n *html.Node) {
-			if n.Type != html.ElementNode || (n.Data != "p" && n.Data != "div") {
-				return
+		headings, hasSKU := 0, false
+		walkPrimary(n, n, func(c *html.Node) {
+			if c.Type == html.ElementNode && c.Data == "h1" && normalized(visibleText(c)) == normalized(name) {
+				headings++
 			}
-			for c := n.FirstChild; c != nil; c = c.NextSibling {
-				if c.Type == html.ElementNode && c.Data == "span" && token(attr(c, "class"), "text-[length:var(--font-size-22)]") && displayedMoney.MatchString(strings.TrimSpace(visibleText(c))) {
-					paragraphs = append(paragraphs, n)
-					break
-				}
+			if c.Type == html.TextNode && strings.TrimSpace(c.Data) == sku {
+				hasSKU = true
 			}
 		})
-		if len(paragraphs) == 0 {
+		if headings == 1 && hasSKU {
+			regions = append(regions, n)
+		}
+	})
+	if len(regions) != 1 {
+		return nil
+	}
+	return regions[0]
+}
+
+func hiddenAncestor(n *html.Node) bool {
+	for ; n != nil; n = n.Parent {
+		if n.Type == html.ElementNode && (n.Data == "script" || n.Data == "style" || n.Data == "template" || n.Data == "noscript" || attr(n, "aria-hidden") == "true") {
+			return true
+		}
+		for _, a := range n.Attr {
+			if a.Key == "hidden" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Content slots, nested product regions and links are separate offers/content,
+// even if embedded inside the summary. None can supply the primary price.
+func walkPrimary(n, root *html.Node, visit func(*html.Node)) {
+	if hiddenAncestor(n) {
+		return
+	}
+	if n != root && n.Type == html.ElementNode && (n.Data == "section" || n.Data == "aside" || n.Data == "a" || attr(n, "data-content-slot") != "" || attr(n, "data-product-summary-region") != "") {
+		return
+	}
+	visit(n)
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		walkPrimary(c, root, visit)
+	}
+}
+
+func visiblePrices(doc *html.Node, name, sku string) (*int64, *int64, error) {
+	region := primaryRegion(doc, name, sku)
+	if region == nil {
+		return nil, nil, nil
+	}
+	var blocks []*html.Node
+	walkPrimary(region, region, func(n *html.Node) {
+		if n.Type != html.ElementNode || (n.Data != "p" && n.Data != "div") {
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && c.Data == "span" && !hiddenAncestor(c) && token(attr(c, "class"), "text-[length:var(--font-size-22)]") {
+				blocks = append(blocks, n)
+				break
+			}
+		}
+	})
+	if len(blocks) == 0 {
+		return nil, nil, nil
+	}
+	if len(blocks) != 1 {
+		return nil, nil, fmt.Errorf("ambiguous primary selling price")
+	}
+	var selling, reference *int64
+	referenceCount := 0
+	referenceInvalid := false
+	for c := blocks[0].FirstChild; c != nil; c = c.NextSibling {
+		if c.Type != html.ElementNode || c.Data != "span" || hiddenAncestor(c) {
 			continue
 		}
-		if len(paragraphs) != 1 {
-			return nil, 0, false
-		}
-		var selling, reference *int64
-		for c := paragraphs[0].FirstChild; c != nil; c = c.NextSibling {
-			if c.Type != html.ElementNode || c.Data != "span" {
-				continue
+		value := strings.TrimSpace(visibleText(c))
+		isSelling := token(attr(c, "class"), "text-[length:var(--font-size-22)]")
+		isReference := token(attr(c, "class"), "line-through")
+		if isSelling {
+			if selling != nil || isReference || !displayedMoney.MatchString(value) {
+				return nil, nil, fmt.Errorf("invalid or ambiguous primary selling price")
 			}
-			s := strings.TrimSpace(visibleText(c))
-			if !displayedMoney.MatchString(s) {
-				continue
-			}
-			v, err := parsePrice(json.RawMessage(strings.ReplaceAll(strings.TrimSuffix(s, "đ"), ".", "")))
+			v, err := displayedPrice(value)
 			if err != nil {
-				return nil, 0, false
+				return nil, nil, err
 			}
-			if token(attr(c, "class"), "line-through") {
-				if reference != nil {
-					return nil, 0, false
-				}
-				reference = &v
-			} else {
-				if selling != nil {
-					return nil, 0, false
-				}
-				selling = &v
+			selling = &v
+		} else if isReference {
+			referenceCount++
+			if !displayedMoney.MatchString(value) {
+				referenceInvalid = true
+				continue
 			}
+			v, err := displayedPrice(value)
+			if err != nil {
+				referenceInvalid = true
+				continue
+			}
+			reference = &v
+		} else if displayedMoney.MatchString(value) {
+			// An unlabelled money span is not a second selling price. Its role is
+			// ambiguous, so only the optional reference is discarded.
+			referenceInvalid = true
 		}
-		if selling == nil {
-			return nil, 0, false
-		}
-		return reference, *selling, true
 	}
-	return nil, 0, false
+	if referenceInvalid || referenceCount != 1 {
+		reference = nil
+	}
+	return reference, selling, nil
+}
+
+func displayedPrice(s string) (int64, error) {
+	return parsePrice(json.RawMessage(strings.ReplaceAll(strings.TrimSuffix(s, "đ"), ".", "")))
 }

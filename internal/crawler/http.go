@@ -61,6 +61,7 @@ type Fetcher struct {
 	config    Config
 	requests  int
 	lastStart time.Time
+	notBefore time.Time
 	allowed   func(string) bool
 }
 
@@ -192,7 +193,14 @@ func (f *Fetcher) get(ctx context.Context, raw string) ([]byte, string, error) {
 			if f.requests >= f.config.MaxRequests {
 				return nil, "", failure("budget_exhausted", "request budget exhausted")
 			}
-			if err := wait(ctx, time.Until(f.lastStart.Add(f.config.Interval))); err != nil {
+			if e := f.cooldownFailure(ctx); e != nil {
+				return nil, "", e
+			}
+			nextStart := f.lastStart.Add(f.config.Interval)
+			if f.notBefore.After(nextStart) {
+				nextStart = f.notBefore
+			}
+			if err := wait(ctx, time.Until(nextStart)); err != nil {
 				return nil, "", classify(err)
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -214,13 +222,24 @@ func (f *Fetcher) get(ctx context.Context, raw string) ([]byte, string, error) {
 				}
 				return nil, "", e
 			}
+			// Cooldowns belong to the retailer, not to a retry attempt. Remember
+			// them for redirects and subsequent products, even with no retries.
+			receivedAt := time.Now()
+			if delay := retryDelay(resp.Header.Get("Retry-After"), receivedAt); delay > 0 {
+				until := receivedAt.Add(delay)
+				if until.After(f.notBefore) {
+					f.notBefore = until
+				}
+			}
+			if resp.StatusCode != 200 && resp.StatusCode != 429 && resp.StatusCode != 401 && resp.StatusCode != 403 {
+				if e := f.cooldownFailure(ctx); e != nil {
+					resp.Body.Close()
+					return nil, "", e
+				}
+			}
 			if (resp.StatusCode == 500 || resp.StatusCode == 502 || resp.StatusCode == 503 || resp.StatusCode == 504) && attempt < f.config.Retries {
 				resp.Body.Close()
-				delay := retryDelay(resp.Header.Get("Retry-After"), time.Now())
-				if delay < time.Second {
-					delay = time.Second
-				}
-				delay += time.Duration(rand.IntN(500)) * time.Millisecond
+				delay := time.Second + time.Duration(rand.IntN(500))*time.Millisecond
 				if err := wait(ctx, delay); err != nil {
 					return nil, "", classify(err)
 				}
@@ -252,11 +271,8 @@ func (f *Fetcher) get(ctx context.Context, raw string) ([]byte, string, error) {
 				kind = "not_found"
 			}
 			e := failure(kind, fmt.Sprintf("retailer returned HTTP %d", resp.StatusCode))
-			if kind == "throttled" {
-				d := retryDelay(resp.Header.Get("Retry-After"), time.Now())
-				if d > 0 {
-					e.RetryAfter = time.Now().Add(d).UTC().Format(time.RFC3339)
-				}
+			if f.notBefore.After(time.Now()) {
+				e.RetryAfter = f.notBefore.UTC().Format(time.RFC3339Nano)
 			}
 			return nil, "", e
 		}
@@ -285,8 +301,30 @@ func (f *Fetcher) get(ctx context.Context, raw string) ([]byte, string, error) {
 	return nil, "", failure("invalid_url", "too many redirects")
 }
 
+func (f *Fetcher) cooldownFailure(ctx context.Context) *Failure {
+	if err := ctx.Err(); err != nil {
+		return classify(err)
+	}
+	if deadline, ok := ctx.Deadline(); ok && !f.notBefore.Before(deadline) {
+		return &Failure{Kind: "timeout", Message: "retailer cooldown exceeds remaining run budget; run deferred", RetryAfter: f.notBefore.UTC().Format(time.RFC3339Nano)}
+	}
+	return nil
+}
+
 func retryDelay(s string, now time.Time) time.Duration {
-	if n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil && n >= 0 {
+	s = strings.TrimSpace(s)
+	digits := s != ""
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			digits = false
+			break
+		}
+	}
+	if digits {
+		n, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			return 365 * 24 * time.Hour
+		}
 		if n > 86400*365 {
 			return 365 * 24 * time.Hour
 		}

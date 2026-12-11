@@ -1,7 +1,9 @@
 The monitor and laptop fixtures are minimized from public, unauthenticated
 GearVN HTML retrieved on 2026-12-11. Product URLs remain in the fixtures as
 source identifiers. JSON-LD retains only extraction fields; the heading, SKU,
-and original primary price block are placed in a minimal HTML wrapper.
+and original primary price block are placed in a minimal HTML wrapper. The
+wrapper retains `data-product-summary-region="true"`, verified on both original
+pages; it bounds extraction independently of typography and optional prices.
 Images, descriptions, scripts, cookies, customer data, and unrelated offers
 are omitted. Fixtures are not current price claims.
 
