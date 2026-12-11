@@ -1,3 +1,6 @@
+AGENTS.md
+.agents/
+skills-lock.json
 # Logs
 /crawler
 logs
